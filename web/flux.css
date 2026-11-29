@@ -1,0 +1,65 @@
+/* BLACK//CORE v0.3 — "Flux" dashboard skin: rounded floating panels, soft graphite gradients, arc gauges.
+   Still strictly grayscale: state = shape / weight / text, never hue. Loaded after styles.css. */
+:root{--r:20px;--line:rgba(255,255,255,.075);--panel:linear-gradient(160deg,#1b1b1b 0%,#0f0f0f 100%)}
+body{background:radial-gradient(1200px 700px at 78% -12%,#1c1c1c,#070707 62%)}
+.app{padding:14px;gap:14px;grid-template-columns:244px 1fr}
+.side{border:1px solid var(--line);border-radius:24px;background:linear-gradient(180deg,#151515,#0a0a0a);backdrop-filter:none;padding:24px 14px 14px}
+.mark{border-radius:9px;border-color:var(--g40)}
+.nav-item{border-radius:12px;height:42px}
+.nav-item:hover{transform:none;background:rgba(255,255,255,.05);border-color:transparent}
+.nav-item.active{background:rgba(255,255,255,.1);color:var(--g100);border-color:rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.nav-item.active i,.nav-item.active b{color:var(--g80)}
+.engine{border-radius:14px;border-color:var(--line);background:rgba(255,255,255,.03)}
+main{border:1px solid var(--line);border-radius:24px;background:rgba(10,10,10,.72);overflow:hidden}
+.top{border-bottom:1px solid var(--line);background:transparent;backdrop-filter:none}
+.tag{border-radius:999px;border-color:var(--line)}
+.chip-btn,.icon-btn{border-radius:10px;border-color:rgba(255,255,255,.16)}
+.scroll{padding:0 28px 28px}
+.page.active{animation:fluxIn .45s var(--ease) both}
+@keyframes fluxIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+h1{font-size:40px}.ptitle h1{font-size:34px}.hero{padding:30px 0 22px}
+/* panels */
+.card{border-radius:var(--r);border:1px solid var(--line);background:var(--panel);backdrop-filter:none;box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 18px 40px -24px #000}
+.card::before,.card::after{display:none}
+.card:hover{border-color:rgba(255,255,255,.14)}
+.btn{border-radius:11px}
+.badge,.state-chip,.status{border-radius:999px}
+.caveat,.notice,.diff,.dialog{border-radius:14px}
+.dialog{border-radius:22px}
+.table .trow{border-radius:10px}
+/* metric cards with arc gauge */
+.metric{min-height:156px;padding-right:112px}
+.metric .seg{display:none}
+.metric .big{margin:18px 0 10px}.metric .big .num{font-weight:200;font-size:44px}
+.gauge{position:absolute;right:14px;top:14px;width:92px;height:92px;overflow:visible}
+.gauge path{fill:none;stroke-linecap:round;stroke-width:6}
+.gauge .gt{stroke:rgba(255,255,255,.09)}
+.gauge .gf{stroke:var(--g100);stroke-dasharray:0 100;transition:stroke-dasharray .6s var(--ease);filter:drop-shadow(0 0 5px rgba(255,255,255,.45))}
+[data-motion=off] .gauge .gf{filter:none}
+.metric .foot{position:absolute;left:20px;right:16px;bottom:14px;margin:0}
+/* overview ring card */
+.grid2r{display:grid;grid-template-columns:1fr 1.45fr;gap:14px;margin-bottom:14px}
+@media (max-width:1180px){.grid2r{grid-template-columns:1fr}}
+.ring-wrap{position:relative;width:170px;height:170px;margin:8px auto 4px}
+.ring-svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring-svg circle{fill:none;stroke-width:5;stroke-linecap:round}
+.ring-svg .rt{stroke:rgba(255,255,255,.09)}
+.ring-svg .rf{stroke:var(--g100);stroke-dasharray:264;stroke-dashoffset:264;transition:stroke-dashoffset .8s var(--ease);filter:drop-shadow(0 0 6px rgba(255,255,255,.4))}
+.ring-num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring-num strong{font:200 44px var(--font)}.ring-num small{font:600 10px var(--mono);letter-spacing:.12em;color:var(--g60);margin-top:2px;text-align:center}
+/* gaming profiles */
+.pf-items{display:grid;gap:6px;margin:12px 0 4px}
+.pf-item{display:flex;justify-content:space-between;gap:12px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;font-size:12px;color:var(--g70)}
+.pf-item b{font:700 9px var(--mono);letter-spacing:.12em;color:var(--g60);white-space:nowrap}.pf-item.on{color:var(--g100);background:rgba(255,255,255,.05)}.pf-item.on b{color:var(--g100)}
+/* backup files */
+.bk-files{display:grid;gap:8px;margin-bottom:12px}
+.bk-file{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+/* benchmark lab */
+.bench-runs{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+@media (max-width:1180px){.bench-runs{grid-template-columns:1fr}}
+.bench-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:10px}
+.bench-stats .stat{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.bench-stats .stat small{display:block;font:700 9px var(--mono);letter-spacing:.12em;color:var(--g60)}.bench-stats .stat strong{font:300 20px var(--font)}
+#page-bench .chart{height:200px}#benchChart{width:100%;height:100%;display:block}
+.bench-verdict{font-weight:700;margin:12px 0}.bench-verdict[data-v=better]::before{content:"▲ "}.bench-verdict[data-v=worse]::before{content:"▼ "}.bench-verdict[data-v=mixed]::before{content:"◈ "}.bench-verdict[data-v=noise]::before{content:"≈ "}
+#page-bench .trow{grid-template-columns:1.4fr 1fr 1fr 1fr}
