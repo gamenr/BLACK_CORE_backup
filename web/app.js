@@ -62,7 +62,9 @@ const Mock = (() => {
       return reply(true, { cpu, gpu, ram, ramUsedGb: ram * 0.32, ramTotalGb: 32, vramPct: gpu * 0.6, gpus: [{ name: "Preview GPU 12GB", vramTotalGb: 12, vramUsedGb: gpu * 0.072 }],
         cpuName: "Preview CPU 8-Core Processor", cores: 8, threads: 16, os: "Windows 11 25H2 (Build 26200)", build: 26200, edition: "Professional", arch: "x64", hags: 0, powerPlan: "Balanced", elevated,
         adapters: [{ name: "Ethernet", description: "Preview Gigabit Ethernet", speedMbps: 1000, wifi: false }, { name: "Wi-Fi", description: "Preview Wi-Fi 6E Adapter", speedMbps: 1201, wifi: true }] });
-    case "getTweaks": return reply(true, { elevated, tweaks: defs.map(d => ({ id: d[0], category: d[1], kind: d[2], risk: d[3], reboot: d[4], admin: d[5], applied: st[d[0]].applied, revertable: st[d[0]].tx,
+    case "recoverNow": return reply(true, { recovered: 0, remaining: 0, needsAdmin: 0, unrecoverable: 0 });
+    case "getRecovery": return reply(true, { pending: 0, needsAdmin: 0, unrecoverable: 0, items: [] });
+    case "getTweaks": return reply(true, { recovery: { pending: 0, needsAdmin: 0, unrecoverable: 0, items: [] }, elevated, tweaks: defs.map(d => ({ id: d[0], category: d[1], kind: d[2], risk: d[3], reboot: d[4], admin: d[5], applied: st[d[0]].applied, revertable: st[d[0]].tx,
         available: !(d[5] && !elevated), reason: d[5] && !elevated ? "needs_admin" : "" })) });
     case "previewTweak": return reply(true, { id: a.tweak, changes: (targets[a.tweak] || []).map(t => ({ target: t, current: "(not set)", next: nextVal[a.tweak] || "0 / 1" })) });
     case "applyTweak": setTimeout(() => { st[a.tweak].applied = true; st[a.tweak].tx = true; hist.unshift({ tx: "tx" + Date.now(), tweak: a.tweak, time: Date.now() / 1000, status: "applied" }); }, 0);
@@ -138,7 +140,20 @@ async function runChange(id, revert) {
 
 /* ---------------- tweak cards ---------------- */
 let tweakData = { tweaks: [], elevated: false };
-async function loadTweaks() { try { tweakData = await rpc("getTweaks"); renderTweaks(); } catch (e) { toast(errText(e), true); } }
+async function loadTweaks() { try { tweakData = await rpc("getTweaks"); renderTweaks(); renderRecovery(tweakData.recovery); } catch (e) { toast(errText(e), true); } }
+/* A transaction that could not be proven rolled back stays "pending". Show it everywhere until it is recovered. */
+function renderRecovery(r) {
+  const b = $("#recBanner"); if (!b) return;
+  const n = r && r.pending ? r.pending : 0; b.hidden = n === 0; if (!n) return;
+  $("#recBody").textContent = T("rec.body", { n }) + (r.needsAdmin ? " " + T("rec.admin", { a: r.needsAdmin }) : "");
+}
+async function recoverNow() {
+  try {
+    const r = await rpc("recoverNow", {}, 30000);
+    toast(T(r.remaining ? "toast.recoverPartial" : "toast.recovered", { r: r.recovered, m: r.remaining }), r.remaining > 0);
+  } catch (e) { toast(errText(e), true); }
+  loadTweaks(); loadHistory();
+}
 function renderOvRing() {
   const ring = $("#ovRing"); if (!ring) return;
   const tot = tweakData.tweaks.length, on = tweakData.tweaks.filter(t => t.applied).length, C = 2 * Math.PI * 42;
@@ -453,7 +468,7 @@ function bind() {
   document.addEventListener("click", e => { if (e.target.closest(".btn:not(:disabled), .chip-btn, .icon-btn, .seg-ctl button")) SFX.play(e.target.closest(".seg-ctl") ? "toggle" : "click"); });
   document.addEventListener("pointerover", e => { const t = e.target.closest(".nav-item, .btn:not(:disabled), .chip-btn, .icon-btn"); if (t && !t.contains(e.relatedTarget)) SFX.play("hover"); });
   window.addEventListener("resize", () => { drawChart(); drawBench(); });
-  $("#exportBtn").onclick = doExport;
+  $("#exportBtn").onclick = doExport; $("#recBtn").onclick = recoverNow;
   ["A", "B"].forEach(s => { $("#benchFile" + s).onchange = e => { benchLoad(s, e.target.files[0]); e.target.value = ""; }; $("#benchClear" + s).onclick = () => { bench[s] = null; renderBench(); }; });
   bindSettings();
 }

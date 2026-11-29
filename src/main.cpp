@@ -73,6 +73,8 @@ void HandleMessage(const std::string& text) {
     if (cmd == "getTelemetry") { finish(Telemetry_Snapshot()); }
     else if (cmd == "getTweaks") { finish(Tweaks_List()); }
     else if (cmd == "getHistory") { finish(Tweaks_History()); }
+    else if (cmd == "getRecovery") { finish(Tweaks_RecoveryStatus()); }
+    else if (cmd == "recoverNow") { finish(Tweaks_Recover()); }
     else if (cmd == "previewTweak") { Json d = Tweaks_Preview(args.getString("tweak"), err); finish(std::move(d)); }
     else if (cmd == "applyTweak") { Json d = Tweaks_Apply(args.getString("tweak"), err); finish(std::move(d)); }
     else if (cmd == "revertTweak") { Json d = Tweaks_Revert(args.getString("tweak"), err); finish(std::move(d)); }
@@ -203,7 +205,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 } // namespace
 
+// Headless check used by the launcher before and after an update: the binary loads, the engines initialise and the UI files exist.
+// Touches nothing: no window, no recovery, no registry writes.
+static int SelfTest() {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    wchar_t path[MAX_PATH]{}; GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir(path); dir = dir.substr(0, dir.find_last_of(L"\\/"));
+    if (GetFileAttributesW((dir + L"\\web\\index.html").c_str()) == INVALID_FILE_ATTRIBUTES) return 3;
+    Telemetry_Init();
+    const Json t = Telemetry_Snapshot(); const Json w = Tweaks_List();
+    return (t.isObject() && w.isObject() && w.find("tweaks")) ? 0 : 2;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    if (wcsstr(GetCommandLineW(), L"--selftest")) return SelfTest();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Log("start", IsElevated() ? "elevated" : "standard");

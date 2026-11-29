@@ -1,0 +1,62 @@
+# Publishes a signed release when you push a tag like v0.3.1  (git tag v0.3.1 && git push origin v0.3.1).
+# One-time setup (see README "Launcher & auto-update"):
+#   secret  UPDATE_SIGNING_KEY  private key from tools/new-signing-key.ps1
+#   secret  RELEASE_TOKEN       fine-grained PAT with Contents:write on the PUBLIC releases repo (only needed when that repo is not this one)
+#   var     RELEASE_REPO        e.g. youruser/BLACK_CORE_releases  (defaults to this repo)
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match VERSION
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          if ("v$ver" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match VERSION file (v$ver)." }
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Unit tests (portable logic)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /std:c++20 /EHsc tests\json_test.cpp /Fe:json_test.exe && json_test.exe && cl /nologo /std:c++20 /EHsc tests\updater_logic_test.cpp /Fe:ult.exe && ult.exe"
+          if ($LASTEXITCODE -ne 0) { throw "unit tests failed" }
+
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Package payload + manifest
+        shell: pwsh
+        run: ./tools/package.ps1 -Notes "${{ github.event.head_commit.message }}"
+
+      - name: Sign manifest
+        shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: ./tools/sign-manifest.ps1
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVer=$env:VER" installer\BLACK_CORE.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+      - name: Publish release
+        shell: pwsh
+        run: |
+          gh release create "${{ github.ref_name }}" --repo "$env:RELEASE_REPO" --title "BLACK//CORE $env:VER" --notes "Automated release $env:VER" `
+            "dist/BLACK_CORE_core_$env:VER.zip" dist/update-manifest.json dist/update-manifest.sig "dist/BLACK_CORE_Setup_$env:VER.exe"
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

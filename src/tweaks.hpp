@@ -15,5 +15,7 @@ Json Profiles_Revert(const std::string& profile, std::string& err);
 Json Backup_Export(std::string& err);                 // writes %LOCALAPPDATA%\\BLACK_CORE\\exports\\backup-*.json
 Json Backup_List();
 Json Backup_Import(const std::string& file, std::string& err);   // validated, never imports "pending"
+Json Tweaks_RecoveryStatus();                         // pending (unrecovered) transactions, for the UI banner
+Json Tweaks_Recover();                                // retry recovery now: verified restore of every pending transaction
 void Tweaks_RecoverPending();                         // call at startup: roll back half-finished transactions
 } // namespace bc

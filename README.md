@@ -72,3 +72,34 @@ Verified in the authoring environment: JSON unit tests run; all C++ translation 
 * `src/telemetry.hpp` and `CMakeLists.txt` were **corrupted inside the uploaded BLACK_CORE.rar** (0 bytes after extraction). They were **reconstructed** from the callers and from the CMake-generated `build/BLACK_CORE.vcxproj`. Compare them with your originals if you still have them.
 * New C++ was type-checked with MinGW-w64 (`-fsyntax-only`, C++20). It has **not** been built with MSVC or run on Windows.
 * `node tests/bench_test.js` — Benchmark Lab maths tests (pass).
+
+## Launcher & auto-update (v0.3+)
+
+`BLACK_CORE_Launcher.exe` is what the Start-menu / desktop shortcut starts. It checks for updates, installs them safely, then starts the app.
+
+```
+%LOCALAPPDATA%\Programs\BLACK_CORE\
+  BLACK_CORE_Launcher.exe   launcher-web\        <- launcher (updated by re-running the installer)
+  core\  BLACK_CORE.exe  web\  version.txt        <- the app (updated automatically)
+  core.old\                                       <- previous version, kept for rollback
+```
+
+**Update pipeline** (every step must pass, otherwise nothing live is touched):
+manifest download → **ECDSA P-256 signature** → version must be newer → payload download (HTTPS, GitHub hosts only) → **size + SHA-256** →
+extract → **self-test of the new build** (`BLACK_CORE.exe --selftest`) → close the app gracefully (never killed) → swap `core` ↔ `core.old` →
+self-test again → on any failure **automatic rollback**. A crash mid-swap is repaired on next launcher start.
+
+### One-time setup
+1. Create a **public** repo for releases (e.g. `BLACK_CORE_releases`). Source code can stay private.
+2. `pwsh tools/new-signing-key.ps1` → put the **private** key in GitHub secret `UPDATE_SIGNING_KEY`, the **public** hex in `launcher/config.hpp` (`kPublicKeyXYHex`).
+3. Set `kRepoOwner` / `kRepoName` in `launcher/config.hpp`.
+4. In the source repo add secret `RELEASE_TOKEN` (fine-grained PAT, *Contents: write* on the releases repo) and variable `RELEASE_REPO` (`user/BLACK_CORE_releases`).
+5. Release: bump `VERSION`, commit, `git tag v0.3.1 && git push origin v0.3.1`. The `release` workflow builds, tests, signs and publishes
+   `BLACK_CORE_core_<ver>.zip`, `update-manifest.json`, `update-manifest.sig` and `BLACK_CORE_Setup_<ver>.exe`.
+
+Until the key and repo are configured the launcher still starts the app, but **refuses to install anything** (fail closed).
+
+### Known limits
+- The launcher itself is not self-updating; a launcher change ships via the installer.
+- The installer is per-user (so updates need no UAC prompt). The app asks for admin only when a tweak needs it. Anything writable by your user account can be replaced by malware running as you, so sign the binaries once you have a certificate.
+- No Windows code-signing certificate yet: SmartScreen will warn on the installer.

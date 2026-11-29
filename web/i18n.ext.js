@@ -1,6 +1,9 @@
 // Extra strings for v0.3 (new tweaks, gaming profiles, Benchmark Lab, backup export/import).
 // Loaded after i18n.js and merged into the same dictionaries.
 Object.assign(I18N.en, {
+  "rec.title":"Recovery needed","rec.body":"{n} change(s) could not be proven rolled back. Windows settings may still differ from the original. No new tweaks can be applied until this is resolved.","rec.admin":"{a} need administrator rights — use the STANDARD USER button to relaunch as admin.","rec.retry":"RETRY RECOVERY",
+  "toast.recovered":"Recovery complete: {r} restored and verified.","toast.recoverPartial":"Restored {r}, still pending {m}. Run as administrator or check the logs.",
+  "err.RECOVERY_PENDING":"An earlier change is still waiting for recovery. Run RETRY RECOVERY first.","status.unrecoverable":"unrecoverable",
   "ov.status":"OPTIMISATION STATUS","ov.statusH":"Applied tweaks","ov.recent":"RECENT ACTIVITY","ov.recentH":"Latest transactions","ov.tweaksOn":"ACTIVE",
   "nav.bench":"Benchmark Lab",
   "gm.sub":"Profiles bundle existing tweaks. Each tweak is still snapshotted, verified and reversible. No game files, no anti-cheat interaction.",
@@ -26,6 +29,9 @@ Object.assign(I18N.en, {
   "tw.fso_off.name":"Fullscreen optimisations off (global)","tw.fso_off.desc":"Asks Windows to use classic exclusive fullscreen behaviour for games on your account instead of fullscreen optimisations.","tw.fso_off.note":"Some games run better, some worse, and overlays may behave differently. Benchmark per game.","tw.fso_off.src":"Windows Game Bar / GameConfigStore"
 });
 Object.assign(I18N.th, {
+  "rec.title":"ต้องกู้คืนระบบ","rec.body":"มี {n} รายการที่ยืนยันไม่ได้ว่าย้อนกลับสำเร็จ ค่า Windows อาจยังไม่ตรงกับค่าเดิม จะใช้ Tweak ใหม่ไม่ได้จนกว่าจะกู้คืนเสร็จ","rec.admin":"{a} รายการต้องใช้สิทธิ์ผู้ดูแล กดปุ่ม STANDARD USER เพื่อเปิดใหม่แบบแอดมิน","rec.retry":"ลองกู้คืนอีกครั้ง",
+  "toast.recovered":"กู้คืนสำเร็จ {r} รายการ และตรวจสอบแล้ว","toast.recoverPartial":"กู้คืนได้ {r} ยังค้างอีก {m} รายการ ลองรันด้วยสิทธิ์แอดมินหรือดูล็อก",
+  "err.RECOVERY_PENDING":"มีการเปลี่ยนแปลงก่อนหน้าที่ยังรอกู้คืน กด \"ลองกู้คืนอีกครั้ง\" ก่อน","status.unrecoverable":"กู้คืนไม่ได้",
   "ov.status":"สถานะการปรับแต่ง","ov.statusH":"Tweak ที่ใช้งานอยู่","ov.recent":"กิจกรรมล่าสุด","ov.recentH":"ธุรกรรมล่าสุด","ov.tweaksOn":"ใช้งาน",
   "nav.bench":"Benchmark Lab",
   "gm.sub":"โปรไฟล์คือชุด tweak ที่มีอยู่แล้ว ทุกรายการยังมี snapshot, ตรวจผลหลังใช้ และย้อนกลับได้ ไม่แตะไฟล์เกมและไม่ยุ่งกับ anti-cheat",

@@ -1,0 +1,8 @@
+build/
+build-vscode/
+packages/
+.tools/
+dist/
+*.obj
+*.tlog
+*.rar

@@ -30,6 +30,7 @@ constexpr const wchar_t* kDxToken = L"SwapEffectUpgradeEnable=1;";
 constexpr const wchar_t* kMmcss  = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile";
 constexpr const wchar_t* kMmcssG = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games";
 constexpr const wchar_t* kGcs    = L"System\\GameConfigStore";
+const GUID kBalanced = { 0x381b4222, 0xf694, 0x41f0, { 0x96, 0x85, 0xff, 0x5b, 0xb2, 0x60, 0xdf, 0x2e } };
 const GUID kHighPerf = { 0x8c5e7fda, 0xe8bf, 0x4a96, { 0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c } };
 
 const std::vector<Tweak>& Catalog() {
@@ -172,11 +173,32 @@ bool g_loaded = false;
 unsigned g_counter = 0;
 
 std::wstring HistPath() { return DataDir() + L"\\history.json"; }
+std::wstring HistBakPath() { return DataDir() + L"\\history.bak"; }
+bool SaveHist();
+// Read one history file. existed=true when the file is there (even if unreadable), so the caller can tell "corrupt" from "missing".
+bool TryLoadHist(const std::wstring& path, Json& out, bool& existed) {
+    std::string txt; existed = ReadFileText(path, txt);
+    if (!existed) return false;
+    Json j; if (Json::parse(txt, j, 8u << 20) && j.isArray()) { out = j; return true; }
+    return false;
+}
+// A damaged history.json must never be silently overwritten: it may hold the only record of a half-applied change.
+// It is renamed to history.corrupt-<time>.json and the last good copy (history.bak) is used instead.
 void LoadHist() {
     if (g_loaded) return;
     g_loaded = true;
-    std::string txt; Json j;
-    if (ReadFileText(HistPath(), txt) && Json::parse(txt, j, 8u << 20) && j.isArray()) g_hist = j;
+    Json j; bool existed = false;
+    if (TryLoadHist(HistPath(), j, existed)) { g_hist = j; return; }
+    if (existed) {
+        const std::wstring keep = DataDir() + L"\\history.corrupt-" + std::to_wstring(static_cast<long long>(std::time(nullptr))) + L".json";
+        MoveFileExW(HistPath().c_str(), keep.c_str(), MOVEFILE_REPLACE_EXISTING);
+        Log("history_corrupt", Narrow(keep));
+    }
+    bool bakExisted = false;
+    if (TryLoadHist(HistBakPath(), j, bakExisted)) {
+        g_hist = j; Log("history_restored_from_bak");
+        if (!SaveHist()) Log("history_write_failed", "restore_from_bak");
+    } else if (bakExisted) Log("history_bak_corrupt");
 }
 bool SaveHist() {
     // cap history at 300 entries, but never drop a "pending" tx: recovery still needs it to restore the system
@@ -186,6 +208,7 @@ bool SaveHist() {
             if (i >= cut || g_hist.at(i).getString("status") == "pending") n.push(g_hist.at(i));
         g_hist = n;
     }
+    CopyFileW(HistPath().c_str(), HistBakPath().c_str(), FALSE);   // keep the previous good version as a fallback
     return WriteFileAtomic(HistPath(), g_hist.dump());
 }
 // Json has no mutable element accessor; rebuild the tx with a new status.
@@ -225,9 +248,54 @@ bool Restore(const Tweak& t, const Json& tx) {
     if (t.power) {
         GUID prev{};
         const Json* p = tx.find("powerPrev");
-        if (p && p->isString() && ParseGuid(p->asString(), prev)) { if (PowerSetActiveScheme(nullptr, &prev) != ERROR_SUCCESS) ok = false; }
+        if (p && p->isString() && ParseGuid(p->asString(), prev)) {
+            GUID target = prev;
+            if (!SchemeExists(prev)) { Log("power_prev_missing", GuidStr(prev)); target = kBalanced; }   // previous plan was deleted: fall back to Balanced
+            if (PowerSetActiveScheme(nullptr, &target) != ERROR_SUCCESS) ok = false;
+        } else ok = false;
     }
     return ok;
+}
+
+// The snapshot must match the compiled-in catalog, otherwise it cannot be restored safely.
+bool SnapshotShape(const Tweak& t, const Json& tx) {
+    const Json* ops = tx.find("ops");
+    if (!ops || !ops->isArray() || ops->size() != t.ops.size()) return false;
+    if (t.power) { GUID g{}; const Json* p = tx.find("powerPrev"); if (!p || !p->isString() || !ParseGuid(p->asString(), g)) return false; }
+    return true;
+}
+// Read back every value and compare it with the snapshot. A successful write is not proof of a successful restore.
+bool VerifyRestored(const Tweak& t, const Json& tx) {
+    if (!SnapshotShape(t, tx)) return false;
+    const Json* ops = tx.find("ops");
+    for (size_t i = 0; i < t.ops.size(); ++i) {
+        const Json& s = ops->at(i); const Op& op = t.ops[i]; const Val v = ReadVal(op);
+        if (s.getBool("existed")) {
+            if (!v.exists || v.unsupported || v.type != op.type) return false;
+            if (op.type == REG_DWORD) { if (v.dword != static_cast<DWORD>(s.getNumber("dword"))) return false; }
+            else if (Narrow(v.sz) != s.getString("sz")) return false;
+        } else if (v.exists) return false;
+    }
+    if (t.power) {
+        GUID prev{}, cur{}; ParseGuid(tx.find("powerPrev")->asString(), prev);
+        if (!GetActiveScheme(cur)) return false;
+        const bool fallback = !SchemeExists(prev) && IsEqualGUID(cur, kBalanced);
+        if (!IsEqualGUID(cur, prev) && !fallback) return false;
+    }
+    return true;
+}
+// Restore, then prove it. One retry covers transient registry/power-service errors.
+bool RestoreVerified(const Tweak& t, const Json& tx) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        Restore(t, tx);
+        if (VerifyRestored(t, tx)) return true;
+        Sleep(60);
+    }
+    return false;
+}
+int CountStatus(const char* status) {
+    int n = 0; for (size_t i = 0; i < g_hist.size(); ++i) if (g_hist.at(i).getString("status") == status) ++n;
+    return n;
 }
 
 bool IsApplied(const Tweak& t) {
@@ -273,6 +341,36 @@ bool SafeBackupName(const std::string& n) {
 }
 std::string NewTxId() { return "tx" + std::to_string(static_cast<long long>(std::time(nullptr))) + "-" + std::to_string(GetTickCount64() % 100000) + "-" + std::to_string(++g_counter); }
 
+Json RecoveryInfo() {
+    Json items = Json::array(); int pend = 0, adm = 0;
+    for (size_t i = 0; i < g_hist.size(); ++i) {
+        const Json& x = g_hist.at(i); if (x.getString("status") != "pending") continue;
+        const Tweak* t = FindTweak(x.getString("tweak")); const bool need = t && NeedsAdmin(*t) && !IsElevated();
+        Json o = Json::object(); o.set("tx", x.getString("tx")); o.set("tweak", x.getString("tweak")); o.set("time", x.getNumber("time")); o.set("needsAdmin", need);
+        items.push(o); ++pend; if (need) ++adm;
+    }
+    Json r = Json::object(); r.set("pending", pend); r.set("needsAdmin", adm); r.set("unrecoverable", CountStatus("unrecoverable")); r.set("items", items);
+    return r;
+}
+struct RecoverResult { int recovered = 0, remaining = 0, needsAdmin = 0, unrecoverable = 0; };
+// Caller holds g_mx. Every pending transaction is either proven restored, left pending (retry later), or marked unrecoverable.
+RecoverResult RecoverLocked() {
+    RecoverResult r; bool changed = false;
+    std::vector<std::string> pend;
+    for (size_t i = 0; i < g_hist.size(); ++i) if (g_hist.at(i).getString("status") == "pending") pend.push_back(g_hist.at(i).getString("tx"));
+    for (const auto& txid : pend) {
+        Json tx; for (size_t i = 0; i < g_hist.size(); ++i) if (g_hist.at(i).getString("tx") == txid) tx = g_hist.at(i);
+        const Tweak* t = FindTweak(tx.getString("tweak"));
+        if (!t || !SnapshotShape(*t, tx)) { SetStatus(txid, "unrecoverable"); Log("recover_unrecoverable", txid); ++r.unrecoverable; changed = true; continue; }
+        if (VerifyRestored(*t, tx)) { SetStatus(txid, "rolledback"); Log("recovered", txid + " (already original)"); ++r.recovered; changed = true; continue; }
+        if (NeedsAdmin(*t) && !IsElevated()) { Log("recover_needs_admin", txid); ++r.needsAdmin; ++r.remaining; continue; }
+        if (RestoreVerified(*t, tx)) { SetStatus(txid, "rolledback"); Log("recovered", txid); ++r.recovered; changed = true; }
+        else { Log("recover_failed", txid); ++r.remaining; }   // stays pending; retried on demand and at next launch
+    }
+    if (changed && !SaveHist()) Log("history_write_failed", "recover");
+    return r;
+}
+
 } // namespace
 
 // ================= public API =================
@@ -290,7 +388,7 @@ Json Tweaks_List() {
         o.set("available", av); o.set("reason", av ? "" : why);
         arr.push(o);
     }
-    out.set("tweaks", arr); out.set("elevated", IsElevated()); out.set("build", WinBuild());
+    out.set("tweaks", arr); out.set("elevated", IsElevated()); out.set("build", WinBuild()); out.set("recovery", RecoveryInfo());
     return out;
 }
 
@@ -316,6 +414,7 @@ Json Tweaks_Apply(const std::string& id, std::string& err) {
     const Tweak* t = FindTweak(id); if (!t) { err = "UNKNOWN_TWEAK"; return Json(); }
     std::string why;
     if (!Available(*t, why)) { err = why == "needs_admin" ? "ADMIN_REQUIRED" : "UNSUPPORTED"; return Json(); }
+    if (CountStatus("pending") > 0) { err = "RECOVERY_PENDING"; return Json(); }   // never stack changes on a system that is not proven clean
     if (IsApplied(*t)) { err = "ALREADY_APPLIED"; return Json(); }
 
     // 1) snapshot
@@ -351,7 +450,7 @@ Json Tweaks_Apply(const std::string& id, std::string& err) {
         // Rollback must be verified. Only mark the tx "failed" when the previous state is truly restored.
         // If Restore() fails (or the read-back still differs), keep it "pending" so Tweaks_RecoverPending()
         // retries on the next launch, and report a distinct error so the UI can warn the user.
-        const bool restored = Restore(*t, tx);
+        const bool restored = RestoreVerified(*t, tx);   // write + read-back compare against the snapshot
         if (restored) {
             SetStatus(txid, "failed");
             if (!SaveHist()) Log("history_write_failed", txid);
@@ -361,7 +460,13 @@ Json Tweaks_Apply(const std::string& id, std::string& err) {
         Log("rollback_failed", id + " tx=" + txid);
         err = "ROLLBACK_FAILED"; return Json();
     }
-    SetStatus(txid, "applied"); SaveHist();
+    SetStatus(txid, "applied");
+    if (!SaveHist()) {
+        // The change is live but could not be recorded. Undo it so the disk record and the system agree.
+        SetStatus(txid, "pending");
+        if (RestoreVerified(*t, tx)) { SetStatus(txid, "failed"); SaveHist(); Log("apply_undone_history_write_failed", id); err = "HISTORY_WRITE_FAILED"; return Json(); }
+        Log("rollback_failed", id + " tx=" + txid); err = "ROLLBACK_FAILED"; return Json();
+    }
     Log("applied", id);
     Json res = Json::object(); res.set("id", id); res.set("tx", txid); res.set("reboot", t->reboot); return res;
 }
@@ -373,7 +478,7 @@ Json Tweaks_Revert(const std::string& id, std::string& err) {
     if (!tx) { err = "NOTHING_TO_REVERT"; return Json(); }
     if (NeedsAdmin(*t) && !IsElevated()) { err = "ADMIN_REQUIRED"; return Json(); }
     Json copy = *tx; const std::string txid = copy.getString("tx");
-    if (!Restore(*t, copy)) { Log("revert_failed", id); err = "REVERT_FAILED"; return Json(); }
+    if (!RestoreVerified(*t, copy)) { Log("revert_failed", id); err = "REVERT_FAILED"; return Json(); }
     SetStatus(txid, "reverted"); SaveHist(); Log("reverted", id);
     Json res = Json::object(); res.set("id", id); res.set("reboot", t->reboot); return res;
 }
@@ -403,16 +508,18 @@ Json Tweaks_History() {
 
 void Tweaks_RecoverPending() {
     std::lock_guard<std::mutex> lk(g_mx); LoadHist();
-    bool changed = false;
-    std::vector<std::string> pend;
-    for (size_t i = 0; i < g_hist.size(); ++i) if (g_hist.at(i).getString("status") == "pending") pend.push_back(g_hist.at(i).getString("tx"));
-    for (const auto& txid : pend) {
-        Json tx; for (size_t i = 0; i < g_hist.size(); ++i) if (g_hist.at(i).getString("tx") == txid) tx = g_hist.at(i);
-        const Tweak* t = FindTweak(tx.getString("tweak"));
-        if (t && Restore(*t, tx)) { SetStatus(txid, "rolledback"); Log("recovered", txid); changed = true; }
-        else Log("recover_failed", txid);   // stays pending; retried next launch (e.g. needs admin)
-    }
-    if (changed) SaveHist();
+    RecoverLocked();
+}
+Json Tweaks_RecoveryStatus() {
+    std::lock_guard<std::mutex> lk(g_mx); LoadHist();
+    return RecoveryInfo();
+}
+Json Tweaks_Recover() {
+    std::lock_guard<std::mutex> lk(g_mx); LoadHist();
+    const RecoverResult r = RecoverLocked();
+    Json o = Json::object();
+    o.set("recovered", r.recovered); o.set("remaining", r.remaining); o.set("needsAdmin", r.needsAdmin); o.set("unrecoverable", r.unrecoverable);
+    return o;
 }
 
 // ---------- gaming profiles (bundles of catalog tweaks; each tweak stays individually transactional) ----------
@@ -443,7 +550,7 @@ Json Profiles_Apply(const std::string& pid, std::string& err) {
     for (const char* tid : p->tweaks) {
         std::string e; Json d = Tweaks_Apply(tid, e);
         if (e.empty()) { applied.push(tid); if (d.getBool("reboot")) reboot = true; continue; }
-        if (e == "ROLLBACK_FAILED") { err = e; return Json(); }   // stop immediately: system may be in a partial state
+        if (e == "ROLLBACK_FAILED" || e == "RECOVERY_PENDING") { err = e; return Json(); }   // stop immediately: system may be in a partial state
         Json x = Json::object(); x.set("id", tid); x.set("reason", e);
         if (e == "ALREADY_APPLIED") already.push(tid);
         else if (e == "ADMIN_REQUIRED" || e == "UNSUPPORTED") skipped.push(x);
